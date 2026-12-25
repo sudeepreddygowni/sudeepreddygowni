@@ -149,8 +149,8 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     typeface = TTFont(sys.argv[1])
     assets = Path(__file__).resolve().parent.parent / 'assets'
-    assets.mkdir(exist_ok=True)
+    (assets / 'badges').mkdir(parents=True, exist_ok=True)
     for name, spec in BADGES.items():
-        (assets / f'{name}.svg').write_text(badge(typeface, *spec))
+        (assets / 'badges' / f'{name}.svg').write_text(badge(typeface, *spec))
     (assets / 'signature.svg').write_text(signature())
     print(f'{len(BADGES) + 1} files written to {assets}')
