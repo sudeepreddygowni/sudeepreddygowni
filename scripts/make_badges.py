@@ -1,27 +1,30 @@
-"""Draws every SVG used by the profile README.
+"""Draws every SVG used by the profile README, in the style of GitHub's workflow badges.
 
     pip install fonttools numpy
-    python3 scripts/make_badges.py path/to/JetBrainsMono-Medium.ttf
+    python3 scripts/make_badges.py path/to/DejaVuSans.ttf
 
 To add a badge, add a line to BADGES (and its icon to ICONS), run the script,
-then use the new file in README.md. Text becomes outlines, so the images look
-the same everywhere and load nothing else.
+then use the new file in README.md. The font is only used to measure text.
+The CI badges in the README are not drawn here: GitHub serves them live.
 
 Icons: Simple Icons 16.41.0 (CC0). Brand marks belong to their owners.
-Type: JetBrains Mono (SIL Open Font License 1.1).
 """
 import math
 import sys
 from pathlib import Path
 
 import numpy as np
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
-INK, PAPER, COBALT = '#0A0A0A', '#F4F4F0', '#1535FF'
-ICON_CELL, BORDER = '#2B2F36', '#77777A'   # both visible on light and dark pages
-SIZE = 11
+FONT = "'DejaVu Sans',Verdana,Geneva,sans-serif"
+
+# Gradients as (top, bottom). The first four are the colours GitHub uses.
+DARK = ('#444D56', '#24292E')
+GREEN = ('#34D058', '#28A745')
+YELLOW = ('#DFB317', '#B08800')
+GREY = ('#959DA5', '#6A737D')
+BLUE = ('#2188FF', '#0366D6')
+SLATE = ('#6A737D', '#4C545D')
 
 ICONS = {
     'github': 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12',
@@ -36,23 +39,23 @@ ICONS = {
     'vercel': 'm12 1.608 12 20.784H0Z',
 }
 
-# file name: (label, icon or None, filled with cobalt, arrow)
+# file name: (left text, right text, colour of the right side, icon or None)
 BADGES = {
-    'portfolio': ('Portfolio', None, False, True),
-    'github': ('GitHub', 'github', False, False),
-    'building': ('building', None, True, False),
-    'experimental': ('experimental', None, False, False),
-    'live': ('live', None, False, False),
-    'released': ('released', None, False, False),
-    'typescript': ('TypeScript', 'typescript', False, False),
-    'javascript': ('JavaScript', 'javascript', False, False),
-    'react': ('React', 'react', False, False),
-    'nextjs': ('Next.js', 'nextjs', False, False),
-    'nodejs': ('Node.js', 'nodejs', False, False),
-    'sqlite': ('SQLite', 'sqlite', False, False),
-    'git': ('Git', 'git', False, False),
-    'actions': ('GitHub Actions', 'actions', False, False),
-    'vercel': ('Vercel', 'vercel', False, False),
+    'portfolio': ('portfolio', 'visit', BLUE, None),
+    'github': ('GitHub', 'sudeepreddygowni', SLATE, 'github'),
+    'building': ('status', 'building', YELLOW, None),
+    'experimental': ('status', 'experimental', GREY, None),
+    'live': ('status', 'live', GREEN, None),
+    'released': ('status', 'released', BLUE, None),
+    'typescript': (None, 'TypeScript', ('#3F87CF', '#2F6DAE'), 'typescript'),
+    'javascript': (None, 'JavaScript', ('#B99A1C', '#927A12'), 'javascript'),
+    'react': (None, 'React', ('#2596B4', '#1B7690'), 'react'),
+    'nextjs': (None, 'Next.js', SLATE, 'nextjs'),
+    'nodejs': (None, 'Node.js', ('#4E9A47', '#3B7A36'), 'nodejs'),
+    'sqlite': (None, 'SQLite', ('#3A7CA5', '#2A6083'), 'sqlite'),
+    'git': (None, 'Git', ('#DE5B40', '#BE4429'), 'git'),
+    'actions': (None, 'GitHub Actions', ('#3B8AF0', '#2A6CC4'), 'actions'),
+    'vercel': (None, 'Vercel', SLATE, 'vercel'),
 }
 
 
@@ -61,15 +64,17 @@ def num(value):
     return '0' if text in ('-0', '') else text
 
 
-def outline(font, label, x, y):
-    """Return the label as path data, with its width."""
-    glyphs, names, scale = font.getGlyphSet(), font.getBestCmap(), SIZE / font['head'].unitsPerEm
-    pen, start = SVGPathPen(glyphs, ntos=num), x
-    for char in label:
-        name = names[ord(char)]
-        glyphs[name].draw(TransformPen(pen, (scale, 0, 0, -scale, x, y)))
-        x += font['hmtx'][name][0] * scale
-    return pen.getCommands(), x - start
+def text(font, label, x):
+    """Badge text with GitHub's soft shadow. textLength keeps the width fixed whichever font is used."""
+    cmap = font.getBestCmap()
+    width = round(sum(font['hmtx'][cmap[ord(c)]][0] for c in label) * 11 / font['head'].unitsPerEm, 1)
+    span = f'x="{num(x)}" textLength="{num(width)}">{label}</text>'
+    return f'<text fill="#010101" fill-opacity=".3" aria-hidden="true" y="15" {span}<text fill="#fff" y="14" {span}', width
+
+
+def gradient(name, colours):
+    return (f'<linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{colours[0]}"/>'
+            f'<stop offset="1" stop-color="{colours[1]}"/></linearGradient>')
 
 
 def svg(width, height, body, title):
@@ -77,18 +82,24 @@ def svg(width, height, body, title):
             f'role="img" aria-label="{title}"><title>{title}</title>{body}</svg>\n')
 
 
-def badge(font, label, icon, filled, arrow):
-    left = 22 if icon else 0
-    path, text_width = outline(font, label, left + 7, 13.9)
-    width = round(left + 7 + text_width + (18 if arrow else 7))
-    fill, text = (COBALT, PAPER) if filled else (PAPER, INK)
-    body = f'<rect x=".5" y=".5" width="{width - 1}" height="19" fill="{fill}" stroke="{fill if filled else BORDER}"/>'
+def badge(font, left, right, colours, icon):
+    split, body = 4, ''
     if icon:
-        body += f'<path fill="{ICON_CELL}" d="M0 0h22v20H0z"/>'
-        body += f'<path fill="{PAPER}" transform="translate(5 4) scale(0.5)" d="{ICONS[icon]}"/>'
-    if arrow:
-        body += f'<path fill="none" stroke="{text}" stroke-width="1.3" d="M{width - 14} 13l6-6m-5 0h5v5"/>'
-    return svg(width, 20, body + f'<path fill="{text}" d="{path}"/>', label)
+        body += f'<path fill="#D1D5DA" transform="translate(4 3) scale(.5833)" d="{ICONS[icon]}"/>'
+        split = 22
+    if left:
+        drawn, width = text(font, left, split if icon else 6)
+        body += drawn
+        split = (split if icon else 6) + width + 4
+    split = round(split)
+    drawn, width = text(font, right, split + 5)
+    body += drawn
+    total = round(split + 5 + width + 6)
+    shapes = (f'<defs>{gradient("l", DARK)}{gradient("r", colours)}</defs>'
+              f'<path fill="url(#l)" d="M{split} 0v20H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>'
+              f'<path fill="url(#r)" d="M{split} 0h{total - split - 3}a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H{split}z"/>')
+    title = f'{left}: {right}' if left else right
+    return svg(total, 20, f'{shapes}<g font-family="{FONT}" font-size="11">{body}</g>', title)
 
 
 def simplify(points, tolerance=.04):
